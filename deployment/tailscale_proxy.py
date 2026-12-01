@@ -9,11 +9,15 @@ from urllib.parse import urlsplit
 ASSETS = Path(__file__).with_name("assets")
 STATIC = {
     "/manifest.webmanifest": "application/manifest+json",
+    "/install-app.js": "text/javascript; charset=utf-8",
+    "/install-app.css": "text/css; charset=utf-8",
     "/seekspider-192.png": "image/png",
     "/seekspider-512.png": "image/png",
 }
 MOBILE_LINKS = b"""\
   <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/install-app.css">
+  <script defer src="/install-app.js"></script>
   <link rel="icon" type="image/png" href="/seekspider-192.png">
   <link rel="apple-touch-icon" href="/seekspider-192.png">
   <meta name="theme-color" content="#0f1624">

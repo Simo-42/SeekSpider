@@ -1,0 +1,21 @@
+.install-app-help {
+  flex: 0 0 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.install-app-help p {
+  margin: 0;
+  max-width: 76ch;
+}
+
+@media (max-width: 680px) {
+  #install-app-btn {
+    min-height: 44px;
+  }
+}

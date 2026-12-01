@@ -21,4 +21,4 @@ Depuis un appareil connecté au compte autorisé, vérifiez la page, `/health` e
 
 Serve reprend après redémarrage de Tailscale. Le relais et `seekspider-ui` reprennent quand Docker Desktop démarre. Sous Windows, activez le démarrage de Docker Desktop à l’ouverture de session.
 
-Sur iPhone, ouvrez la page dans Safari puis **Partager → Sur l’écran d’accueil**. Sur Android, ouvrez le menu de Chrome puis **Ajouter à l’écran d’accueil**. L’appareil doit rester connecté à Tailscale avec le compte autorisé.
+Le bouton **Installer l’app** ouvre l’installation du navigateur quand elle est proposée, ou affiche les étapes adaptées à l’appareil. Sur iPhone, ouvrez la page dans Safari puis **Partager → Sur l’écran d’accueil**. Sur Android, ouvrez le menu de Chrome puis **Ajouter à l’écran d’accueil**. L’appareil doit rester connecté à Tailscale avec le compte autorisé.
