@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "SeekSpider",
+  "short_name": "SeekSpider",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0f1624",
+  "background_color": "#0a0e17",
+  "icons": [
+    {
+      "src": "/seekspider-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/seekspider-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
