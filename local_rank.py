@@ -162,7 +162,7 @@ def ollama_available(timeout=2):
 
 
 def analyze(job, description, profile, model, directory=None):
-    if model in analysis_provider.PROVIDER_LABELS:
+    if model in analysis_provider.PROVIDER_CHOICES:
         extraction = analysis_provider.extract(directory, description, model) if directory else None
         notes = {"points_forts": [], "points_a_verifier": [], "modele": AI_UNAVAILABLE_MODEL}
         if extraction is not None:
@@ -342,14 +342,19 @@ def main():
     excluded_ids = {str(row["job"]["job_id"]) for row in exclusions}
     terminal_failed_ids = {str(row["job"]["job_id"]) for row in failures if _is_terminal_failure(row)}
     skipped_ids = excluded_ids | terminal_failed_ids
-    agent_selected = args.model in analysis_provider.PROVIDER_LABELS
+    agent_selected = args.model in analysis_provider.PROVIDER_CHOICES
     ai_up = bool(jobs) and (analysis_provider.ready(args.output.parent) if agent_selected else ollama_available())
+
+    codex_only = args.model == analysis_provider.CODEX_ONLY
+    if codex_only and jobs and not ai_up:
+        raise SystemExit("Connexion Codex indisponible. Reprends l’analyse quand elle revient.")
 
     def analysis_current(job_id):
         saved_model = existing[job_id]["analyse"].get("modele")
         if args.model == analysis_provider.DEFAULT_PROVIDER:
-            return saved_model in analysis_provider.PROVIDER_LABELS.values()
-        return saved_model == analysis_provider.PROVIDER_LABELS.get(args.model, args.model)
+            return saved_model in analysis_provider.PROVIDER_CHOICES.values()
+        provider = analysis_provider.DEFAULT_PROVIDER if codex_only else args.model
+        return saved_model == analysis_provider.PROVIDER_LABELS.get(provider, provider)
     if args.refresh_ai:
         if not ai_up:
             raise ValueError("Connexion IA indisponible pour --refresh-ai.")
@@ -416,16 +421,17 @@ def main():
                 retry_ai = (job_id in existing and ai_up
                             and (args.refresh_ai
                                  or existing[job_id]["analyse"].get("modele") == AI_UNAVAILABLE_MODEL))
-                if job_id in existing:
-                    updated = (analyze(stored_job, description, profile, args.model, args.output.parent) if retry_ai
-                               else refresh_existing_analysis(existing[job_id]["analyse"], stored_job, description, profile))
-                    for row in results:
-                        if str(row["offre"]["job_id"]) == job_id:
-                            row.update(offre=stored_job, analyse=updated, description=description)
-                            break
+                if retry_ai or job_id not in existing:
+                    updated = analyze(stored_job, description, profile, args.model, args.output.parent)
+                    if codex_only and updated.get("modele") == AI_UNAVAILABLE_MODEL:
+                        print("Codex indisponible. Analyse suspendue, progression enregistrée.", flush=True)
+                        break
                 else:
-                    results.append({"offre": stored_job, "analyse": analyze(stored_job, description, profile, args.model, args.output.parent),
-                                    "description": description})
+                    updated = refresh_existing_analysis(existing[job_id]["analyse"], stored_job, description, profile)
+                if job_id in existing:
+                    existing[job_id].update(offre=stored_job, analyse=updated, description=description)
+                else:
+                    results.append({"offre": stored_job, "analyse": updated, "description": description})
                 save_results(args.output, results, failures, exclusions, render_md=(i % 10 == 0))
                 label = "notes IA ajoutées" if retry_ai else ("score recalculé" if job_id in existing else "analysée")
                 print(f"{i}/{len(jobs)} {job['job_id']}: {label}", flush=True)

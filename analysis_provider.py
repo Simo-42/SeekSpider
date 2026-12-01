@@ -7,8 +7,13 @@ from pathlib import Path
 from uuid import uuid4
 
 DEFAULT_PROVIDER = "codex"
+CODEX_ONLY = "codex-only"
+CODEX_MODEL = "gpt-6.1-terra"
+CODEX_EFFORT = "high"
+CODEX_LABEL = "Codex · GPT-6.1-Terra High"
 AGY_MODEL = "gemini-4-neon-medium"
-PROVIDER_LABELS = {"codex": "Codex", "antigravity": "Antigravity"}
+PROVIDER_LABELS = {DEFAULT_PROVIDER: CODEX_LABEL, "antigravity": "Antigravity"}
+PROVIDER_CHOICES = (*PROVIDER_LABELS, CODEX_ONLY)
 MAX_DESCRIPTION = 30_000
 REQUEST_TIMEOUT = 120
 HEARTBEAT_TTL = 12
@@ -76,7 +81,7 @@ def verified_quotes(description: str, returned) -> list[str]:
 
 
 def extract(directory: Path, description: str, provider: str) -> tuple[str, list[str]] | None:
-    if provider not in PROVIDER_LABELS or not ready(directory):
+    if provider not in PROVIDER_CHOICES or not ready(directory):
         return None
     root = mailbox(directory)
     token = uuid4().hex
@@ -91,8 +96,11 @@ def extract(directory: Path, description: str, provider: str) -> tuple[str, list
             except FileNotFoundError:
                 time.sleep(0.25)
                 continue
-            if result.get("provider") in PROVIDER_LABELS and isinstance(result.get("requirements"), list):
-                return PROVIDER_LABELS[result["provider"]], verified_quotes(description, result["requirements"])
+            actual = result.get("provider")
+            if provider == CODEX_ONLY and actual != DEFAULT_PROVIDER:
+                return None
+            if actual in PROVIDER_LABELS and isinstance(result.get("requirements"), list):
+                return PROVIDER_LABELS[actual], verified_quotes(description, result["requirements"])
             return None
     except (OSError, ValueError, AttributeError):
         return None

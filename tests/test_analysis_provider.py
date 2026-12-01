@@ -69,3 +69,27 @@ def test_worker_prefers_wsl_cli_over_windows_path(tmp_path):
     with patch.object(analysis_worker, "HOME", tmp_path), \
          patch.object(analysis_worker.shutil, "which", return_value="/mnt/c/npm/codex"):
         assert analysis_worker.cli("codex") == str(installed)
+
+
+def test_codex_only_does_not_call_antigravity_on_error():
+    import analysis_worker
+
+    with patch.object(analysis_worker, "run_codex", side_effect=ValueError("Codex indisponible")), \
+         patch.object(analysis_worker, "run_antigravity") as antigravity:
+        assert analysis_worker.run_extraction("Requires experience in AWS.", analysis_provider.CODEX_ONLY) == {}
+    antigravity.assert_not_called()
+
+
+def test_codex_only_outage_leaves_pending_result_available_for_retry(tmp_path):
+    jobs = tmp_path / "jobs.jsonl"
+    report = tmp_path / "report.md"
+    job = {"job_id": "in-1", "job_title": "Cloud Engineer", "source": "indeed",
+           "description": "Applicants must have experience with AWS."}
+    jobs.write_text(json.dumps(job), encoding="utf-8")
+    with patch("sys.argv", ["local_rank", str(jobs), str(report), "--resume",
+                            "--model", analysis_provider.CODEX_ONLY]), \
+         patch.object(analysis_provider, "ready", return_value=True), \
+         patch.object(analysis_provider, "extract", return_value=None):
+        rank.main()
+    result = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
+    assert not result["analyses"] and not result["echecs"]

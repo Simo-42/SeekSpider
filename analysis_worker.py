@@ -13,7 +13,8 @@ import tempfile
 import time
 
 from analysis_provider import (
-    AGY_MODEL, MAX_DESCRIPTION, PROVIDER_LABELS, QUOTE_SCHEMA,
+    AGY_MODEL, CODEX_EFFORT, CODEX_MODEL, CODEX_ONLY, DEFAULT_PROVIDER, MAX_DESCRIPTION,
+    PROVIDER_CHOICES, PROVIDER_LABELS, QUOTE_SCHEMA,
     REQUEST_TIMEOUT, analysis_prompt, mailbox, verified_quotes, write_json,
 )
 
@@ -57,6 +58,7 @@ def run_codex(prompt: str, directory: Path) -> dict:
     command = [
         cli("codex"), "-a", "never", "exec", "--ignore-user-config", "--ephemeral",
         "--disable", "shell_tool", "--disable", "plugins", "--disable", "multi_agent",
+        "-m", CODEX_MODEL, "-c", f'model_reasoning_effort="{CODEX_EFFORT}"',
         "-c", 'web_search="disabled"', "-s", "read-only", "--skip-git-repo-check",
         "--output-schema", str(schema), "-o", str(output), "-",
     ]
@@ -99,7 +101,10 @@ def run_antigravity(prompt: str, directory: Path) -> dict:
 
 def run_extraction(description: str, preferred: str, cooldown=None) -> dict:
     providers = {"codex": run_codex, "antigravity": run_antigravity}
-    order = [preferred, *(provider for provider in providers if provider != preferred)]
+    if preferred == CODEX_ONLY:
+        order = [DEFAULT_PROVIDER]
+    else:
+        order = [preferred, *(provider for provider in providers if provider != preferred)]
     cooldown = {} if cooldown is None else cooldown
     for provider in order:
         if cooldown.get(provider, 0) > time.monotonic():
@@ -124,7 +129,7 @@ def process_request(path: Path, cooldown: dict):
             return
         data = json.loads(path.read_text(encoding="utf-8"))
         preferred, description = data["provider"], data["description"]
-        if preferred not in PROVIDER_LABELS or not isinstance(description, str) or not description:
+        if preferred not in PROVIDER_CHOICES or not isinstance(description, str) or not description:
             return
         result = run_extraction(description[:MAX_DESCRIPTION], preferred, cooldown)
         if path.exists():

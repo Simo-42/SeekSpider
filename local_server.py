@@ -401,7 +401,8 @@ def state(jobs_path, report, total, container, profile=None, search_container=""
             "custom_keywords": keywords,
             "search": search_state(jobs_path, searching, running),
             "progress": {"completed": completed, "total": len(jobs), "status": status, "message": message,
-                         "model": "Codex · secours Antigravity", "provider_ready": provider_ready,
+                         "model": f"{analysis_provider.CODEX_LABEL} · secours Antigravity",
+                         "provider_ready": provider_ready,
                          "excluded": len(all_jobs) - len(jobs),
                          "stale": stale,
                          "pending": pending,
@@ -424,12 +425,13 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
     jobs_path = jobs.resolve()
     triage_lock = threading.Lock()
     task_lock = threading.Lock()
-    task_state = {"busy": False, "handoff_pending": False, "handoff_message": ""}
+    task_state = {"busy": False, "handoff_pending": False, "handoff_message": "", "codex_only": False}
 
     def current_state():
         return state(jobs, report, total, container, profile, search_container)
 
-    def start_analysis(collected=None):
+    def start_analysis(collected=None, *, codex_only=False):
+        model = analysis_provider.CODEX_ONLY if codex_only else DEFAULT_MODEL
         if not profile:
             raise ValueError("Profil CV manquant.")
         remove_stopped_container(container)
@@ -441,7 +443,7 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
             "-v", f"{report.resolve().parent}:/results",
             "-v", f"{profile.resolve()}:/private/profile.txt:ro", *extra_mount, "seekspider-run",
             "/src/local_rank.py", "/data/jobs.jsonl", f"/results/{report.name}",
-            "--profile", "/private/profile.txt", "--model", DEFAULT_MODEL, "--limit", "1000000", "--resume", *subset]
+            "--profile", "/private/profile.txt", "--model", model, "--limit", "1000000", "--resume", *subset]
         result = subprocess.run(command, capture_output=True, text=True, timeout=30)
         if result.returncode:
             raise ValueError("Impossible de lancer l'analyse. Vérifie Docker et la présence de l'image seekspider-run.")
@@ -472,6 +474,8 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
                 message = "Analyse automatique en attente. Vérifiez le CV chargé ou utilisez « Démarrer ou reprendre »."
             else:
                 start_analysis(jobs_path.with_suffix(".search.json"))
+                with task_lock:
+                    task_state["codex_only"] = False
                 message = "Analyse automatique des nouvelles offres lancée."
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             print(f"Analyse après collecte : {exc}", flush=True)
@@ -525,6 +529,8 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
                 payload = current_state()
                 with task_lock:
                     pending, handoff_message = task_state["handoff_pending"], task_state["handoff_message"]
+                    if task_state["codex_only"] and payload["progress"]["status"] == "running":
+                        payload["progress"]["model"] = analysis_provider.CODEX_LABEL
                 if pending:
                     payload["search"]["can_start"] = payload["progress"]["can_start"] = False
                 if payload["search"]["status"] == "finished":
@@ -610,7 +616,15 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
                         elif route == "/api/analysis/start":
                             if not current_state()["progress"]["can_start"]:
                                 raise ValueError("Démarrage impossible : profil manquant, aucune offre restante ou une tâche est déjà active.")
-                            start_analysis()
+                            options = json.loads(body.decode("utf-8")) if body else {}
+                            if not isinstance(options, dict) or type(options.get("codex_only", False)) is not bool:
+                                raise ValueError("Option d’analyse invalide.")
+                            codex_only = options.get("codex_only") is True
+                            if codex_only and not analysis_provider.ready(report.parent):
+                                raise ValueError("Connexion Codex indisponible.")
+                            start_analysis(codex_only=codex_only)
+                            with task_lock:
+                                task_state["codex_only"] = codex_only
                         elif route == "/api/analysis/stop":
                             if not container_running(container):
                                 raise ValueError("Aucune analyse active.")
