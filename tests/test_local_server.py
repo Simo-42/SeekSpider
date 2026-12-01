@@ -310,7 +310,7 @@ def test_terminal_failure_does_not_block_finished_and_false_exclusion_recovers(t
     assert payload["progress"]["status"] == "finished"
 
 
-def test_ollama_retry_sets_ai_pending_and_keeps_can_start_true(tmp_path):
+def test_provider_retry_sets_ai_pending_and_keeps_can_start_true(tmp_path):
     jobs, report, profile = tmp_path / "jobs.jsonl", tmp_path / "report.md", tmp_path / "profile.txt"
     profile.write_text("AWS Terraform", encoding="utf-8")
     jobs.write_text(json.dumps({"job_id": "1", "job_title": "Cloud Engineer"}), encoding="utf-8")
@@ -320,7 +320,7 @@ def test_ollama_retry_sets_ai_pending_and_keeps_can_start_true(tmp_path):
         "modele": server.AI_UNAVAILABLE_MODEL,
     }}]}
     report.with_suffix(".json").write_text(json.dumps(data), encoding="utf-8")
-    with patch.object(server, "container_running", side_effect=lambda name: name == "seekspider-ollama"):
+    with patch.object(server.analysis_provider, "ready", return_value=True):
         payload = server.state(jobs, report, 1, "ranking", profile)
     assert payload["analyses"]["1"]["ai_pending"] is True
     assert payload["progress"]["ai_pending"] == 1

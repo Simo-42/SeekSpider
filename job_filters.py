@@ -2,7 +2,7 @@
 import re
 
 SCORE_VERSION = "cv-rules-v5"
-DEFAULT_MODEL = "qwen3:14b"
+DEFAULT_MODEL = "codex"
 
 ROLE_PATTERNS = {
     "IA complémentaire": re.compile(

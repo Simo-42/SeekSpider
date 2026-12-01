@@ -64,7 +64,7 @@ def make_handler(login, origin, upstream_host):
                     return
                 try:
                     length = int(lengths[0])
-                    if length > 4096:
+                    if length > (8192 if target.path == "/api/keywords" else 4096):
                         self.send_error(413)
                         return
                     body = self.rfile.read(length)

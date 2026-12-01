@@ -391,7 +391,7 @@ def test_analysis_after_search_only_processes_added_job_ids(tmp_path):
     assert data["echecs"][0]["job"]["job_id"] == "6"
 
 
-def test_resume_retries_unavailable_ai_only_when_ollama_is_up(tmp_path):
+def test_resume_retries_unavailable_ai_only_when_worker_is_up(tmp_path):
     jobs, report = tmp_path / "jobs.jsonl", tmp_path / "report.md"
     job = {"job_id": "20", "job_title": "Cloud Engineer"}
     description = "Requires 2 years of experience with AWS and Terraform."
@@ -406,7 +406,7 @@ def test_resume_retries_unavailable_ai_only_when_ollama_is_up(tmp_path):
     }), encoding="utf-8")
 
     with patch("sys.argv", ["local_rank", str(jobs), str(report), "--resume"]), \
-         patch.object(rank, "ollama_available", return_value=False), \
+         patch.object(rank.analysis_provider, "ready", return_value=False), \
          patch.object(rank.fetcher, "fetch_job_detail") as fetch, \
          patch.object(rank, "analyze") as model:
         rank.main()
@@ -414,19 +414,19 @@ def test_resume_retries_unavailable_ai_only_when_ollama_is_up(tmp_path):
     model.assert_not_called()
 
     recovered = rank.refresh_existing_analysis(
-        {"points_forts": ["Stack AWS/Terraform alignée"], "points_a_verifier": [], "modele": rank.DEFAULT_MODEL},
+        {"points_forts": ["Stack AWS/Terraform alignée"], "points_a_verifier": [], "modele": "Codex"},
         job, description, "",
     )
     with patch("sys.argv", ["local_rank", str(jobs), str(report), "--resume"]), \
-         patch.object(rank, "ollama_available", return_value=True), \
+         patch.object(rank.analysis_provider, "ready", return_value=True), \
          patch.object(rank.fetcher, "fetch_job_detail") as fetch, \
          patch.object(rank, "analyze", return_value=recovered) as model:
         rank.main()
     fetch.assert_not_called()
-    model.assert_called_once_with(job, description, "", rank.DEFAULT_MODEL)
+    model.assert_called_once_with(job, description, "", rank.DEFAULT_MODEL, report.parent)
     data = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
     assert len(data["analyses"]) == 1
-    assert data["analyses"][0]["analyse"]["modele"] == rank.DEFAULT_MODEL
+    assert data["analyses"][0]["analyse"]["modele"] == "Codex"
     assert data["analyses"][0]["analyse"]["points_forts"] == ["Stack AWS/Terraform alignée"]
 
 

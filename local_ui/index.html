@@ -704,6 +704,12 @@
     .counter-excluded strong {
       color: var(--text-primary);
     }
+    .counter-excluded[hidden] {
+      display: none;
+    }
+    .counter-provider-warning {
+      color: var(--warning-text);
+    }
 
     .progress-track {
       width: 100%;
@@ -749,6 +755,115 @@
     .controls-row-secondary {
       padding-top: 12px;
       border-top: 1px solid var(--border-subtle);
+    }
+
+    .keyword-panel {
+      padding-top: 10px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .keyword-panel summary {
+      width: fit-content;
+      color: var(--text-primary);
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .keyword-panel summary:hover {
+      color: var(--accent);
+    }
+
+    .keyword-body {
+      margin-top: 10px;
+    }
+
+    .keyword-help,
+    .keyword-feedback {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 0.8125rem;
+    }
+
+    .keyword-feedback:not(:empty) {
+      margin-top: 8px;
+    }
+
+    .keyword-feedback.is-error {
+      color: var(--danger-text);
+    }
+
+    .keyword-form {
+      display: flex;
+      gap: 8px;
+      max-width: 460px;
+      margin-top: 10px;
+    }
+
+    .keyword-form .text-input {
+      min-width: 0;
+    }
+
+    .keyword-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .keyword-list:not(:empty) {
+      margin-top: 10px;
+    }
+
+    .keyword-chip {
+      display: inline-flex;
+      max-width: 100%;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-pill);
+    }
+
+    .keyword-chip button {
+      background: transparent;
+      color: var(--text-secondary);
+      border: 0;
+      min-height: 34px;
+      padding: 5px 10px;
+      font: inherit;
+      font-size: 0.8125rem;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+      text-align: left;
+    }
+
+    .keyword-chip button:hover {
+      color: var(--accent);
+    }
+
+    .keyword-chip button:disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+
+    .keyword-chip button:last-child {
+      display: grid;
+      place-items: center;
+      flex: 0 0 34px;
+      border-left: 1px solid var(--border-subtle);
+    }
+
+    .keyword-chip button:last-child:hover {
+      color: var(--danger-text);
+    }
+
+    .keyword-matches {
+      max-width: 68ch;
+      margin: 0;
+      color: var(--text-secondary);
+      overflow-wrap: anywhere;
+      font-size: 0.875rem;
     }
 
     .control-group {
@@ -1794,7 +1909,8 @@
           <span>Progression : <strong id="counter-progress">0 / 0</strong></span>
           <span>Offres uniques : <strong id="counter-jobs">0</strong></span>
           <span>Scores calculés : <strong id="counter-analysed">0</strong></span>
-          <span class="counter-excluded" title="Modèle Ollama local utilisé par défaut pour les nouvelles analyses">Modèle IA : <strong id="counter-model">qwen3:14b</strong></span>
+          <span class="counter-excluded" id="counter-model-row" hidden>Modèle IA : <strong id="counter-model"></strong></span>
+          <span class="counter-excluded counter-provider-warning" id="counter-provider-warning" role="status" hidden>Connexion IA indisponible</span>
           <span class="counter-excluded" title="Postes senior, hors cible, ou exigeant clairement 5 ans ou plus après lecture de la description">Écartées (Senior, 5 ans+ ou hors cible) : <strong id="counter-excluded">0</strong></span>
         </div>
         <div
@@ -1886,6 +2002,20 @@
             </select>
           </div>
         </div>
+
+        <details class="keyword-panel">
+          <summary>Mots-clés personnalisés</summary>
+          <div class="keyword-body">
+            <p class="keyword-help" id="keyword-help">Repérés dans les titres et les descriptions disponibles. Clique sur un mot-clé pour filtrer les offres. Le score CV reste indépendant.</p>
+            <form class="keyword-form" id="keyword-form">
+              <label class="sr-only" for="keyword-input">Nouveau mot-clé</label>
+              <input type="text" class="text-input" id="keyword-input" placeholder="Ex. FinOps" maxlength="60" aria-describedby="keyword-help keyword-feedback" autocomplete="off" disabled>
+              <button type="submit" class="btn" id="keyword-add-btn" disabled>Ajouter</button>
+            </form>
+            <ul class="keyword-list" id="keyword-list" aria-label="Mots-clés enregistrés"></ul>
+            <p class="keyword-feedback" id="keyword-feedback" role="status"></p>
+          </div>
+        </details>
 
         <div class="controls-row controls-row-secondary">
           <div class="control-group">
@@ -2074,6 +2204,9 @@
       const API_START_URL = "/api/analysis/start";
       const API_STOP_URL = "/api/analysis/stop";
       const API_TRIAGE_URL = "/api/triage";
+      const API_KEYWORDS_URL = "/api/keywords";
+      const MAX_KEYWORDS = 24;
+      const MAX_KEYWORD_LENGTH = 60;
 
       const ALLOWED_JOB_HOSTS = new Set(["www.seek.com.au", "seek.com.au", "au.indeed.com"]);
       const SYDNEY_AREAS = [
@@ -2109,6 +2242,7 @@
 
       let activeFetchPromise = null;
       let profileSignature = "";
+      let keywordSignature = "";
       let searchPreviewSignature = "";
       let searchClock = null;
       let searchDebounceTimer = null;
@@ -2137,6 +2271,9 @@
         },
         searchTask: null,
         searchTaskError: null,
+        keywords: null,
+        keywordsBusy: false,
+        keywordFeedback: null,
         search: "",
         region: "all",
         family: "all",
@@ -2201,11 +2338,18 @@
         counterJobs: document.getElementById("counter-jobs"),
         counterAnalysed: document.getElementById("counter-analysed"),
         counterModel: document.getElementById("counter-model"),
+        counterModelRow: document.getElementById("counter-model-row"),
+        counterProviderWarning: document.getElementById("counter-provider-warning"),
         counterExcluded: document.getElementById("counter-excluded"),
         progressBar: document.getElementById("progress-bar"),
         progressFill: document.getElementById("progress-fill"),
         profileBody: document.getElementById("profile-body"),
         searchInput: document.getElementById("search-input"),
+        keywordForm: document.getElementById("keyword-form"),
+        keywordInput: document.getElementById("keyword-input"),
+        keywordAddBtn: document.getElementById("keyword-add-btn"),
+        keywordList: document.getElementById("keyword-list"),
+        keywordFeedback: document.getElementById("keyword-feedback"),
         clearSearchBtn: document.getElementById("clear-search-btn"),
         regionBtns: Array.from(document.querySelectorAll("[data-region]")),
         countRegionAll: document.getElementById("count-region-all"),
@@ -2521,6 +2665,7 @@
           competences_comparees: Math.max(0, Number(raw.competences_comparees) || 0),
           modele: asText(raw.modele, "Modèle non renseigné"),
           resume: asText(raw.resume, "Non précisé"),
+          exigences_ia: asStringList(raw.exigences_ia),
           points_forts: asStringList(raw.points_forts),
           points_a_verifier: asStringList(raw.points_a_verifier),
           experience: asText(raw.experience, "Non précisé"),
@@ -2598,6 +2743,7 @@
             safeUrl: safeUrl,
             posted_date: asText(item.posted_date, ""),
             postedTs: parsePostedTimestamp(item.posted_date),
+            custom_keyword_matches: asStringList(item.custom_keyword_matches),
             orderIndex: i
           });
         }
@@ -2653,7 +2799,8 @@
           job.pay_range,
           job.id,
           job.source === "indeed" ? "Indeed AU" : "SEEK",
-          formatEmployerTagLabel(job.employer_tag)
+          formatEmployerTagLabel(job.employer_tag),
+          ...job.custom_keyword_matches
         ];
         if (triage) {
           const triageLabel = getTriageLabel(triage.status);
@@ -2817,6 +2964,8 @@
           addEl("polyline", { points: "12 19 5 12 12 5" });
         } else if (kind === "check") {
           addEl("polyline", { points: "20 6 9 17 4 12" });
+        } else if (kind === "close") {
+          addEl("path", { d: "m6 6 12 12M18 6 6 18" });
         } else if (kind === "alert") {
           addEl("circle", { cx: "12", cy: "12", r: "10" });
           addEl("line", { x1: "12", y1: "8", x2: "12", y2: "12" });
@@ -3057,8 +3206,10 @@
         }
         els.counterAnalysed.textContent = String(analysedCount + (stale ? " · " + stale + " à recalculer" : ""));
         if (els.counterModel) {
-          els.counterModel.textContent = asText(state.progress.model, "qwen3:14b");
+          els.counterModel.textContent = state.progress.model || "";
+          els.counterModelRow.hidden = !state.progress.model;
         }
+        els.counterProviderWarning.hidden = state.progress.provider_ready !== false;
         els.counterExcluded.textContent = String(excluded);
 
         els.progressBar.setAttribute("aria-valuenow", String(pct));
@@ -3544,6 +3695,84 @@
         return Boolean(active && active.id === "triage-note-input" && els.detailPanel.contains(active));
       }
 
+      function renderKeywords() {
+        const keywords = state.keywords || [];
+        const saving = state.keywordsBusy;
+        const maxed = keywords.length >= MAX_KEYWORDS;
+        const signature = JSON.stringify(keywords);
+        if (signature !== keywordSignature) {
+          keywordSignature = signature;
+          const items = keywords.map((keyword, index) => {
+            const item = document.createElement("li");
+            item.className = "keyword-chip";
+
+            const find = document.createElement("button");
+            find.type = "button";
+            find.textContent = keyword;
+            find.setAttribute("aria-label", "Filtrer par " + keyword);
+            find.addEventListener("click", function () {
+              els.searchInput.value = keyword;
+              els.searchInput.dispatchEvent(new Event("input"));
+              els.searchInput.focus();
+            });
+
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.setAttribute("aria-label", "Retirer le mot-clé " + keyword);
+            remove.appendChild(createSvgIcon("close"));
+            remove.addEventListener("click", function () {
+              saveKeywords(state.keywords.filter((_, position) => position !== index), false);
+            });
+
+            item.append(find, remove);
+            return item;
+          });
+          els.keywordList.replaceChildren(...items);
+        }
+
+        els.keywordInput.disabled = !state.keywords || saving;
+        els.keywordAddBtn.disabled = els.keywordInput.disabled || maxed;
+        for (const button of els.keywordList.querySelectorAll("button:last-child")) button.disabled = saving;
+        const feedback = state.keywordFeedback || {};
+        let message = feedback.text || "";
+        if (!state.keywords && state.hasLoadedOnce) message = "Mots-clés indisponibles pour le moment.";
+        if (maxed && !saving && !feedback.error) message = "Limite de 24 mots-clés atteinte. Retirez-en un pour en ajouter un autre.";
+        if (els.keywordFeedback.textContent !== message) els.keywordFeedback.textContent = message;
+        els.keywordFeedback.classList.toggle("is-error", Boolean(feedback.error));
+      }
+
+      async function saveKeywords(keywords, adding) {
+        if (!state.keywords || state.keywordsBusy) return;
+        const restoreFocus = els.keywordForm.contains(document.activeElement) || els.keywordList.contains(document.activeElement);
+        state.keywordsBusy = true;
+        state.keywordFeedback = { text: "Enregistrement…" };
+        renderKeywords();
+        try {
+          const response = await fetch(API_KEYWORDS_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ keywords }),
+            cache: "no-store"
+          });
+          const payload = await response.json().catch(() => null);
+          if (!response.ok || !Array.isArray(payload && payload.keywords)) {
+            throw new Error(asText(payload && payload.error, "Impossible d’enregistrer les mots-clés."));
+          }
+          state.keywords = asStringList(payload.keywords);
+          if (adding) els.keywordInput.value = "";
+          state.keywordFeedback = { text: adding ? "Mot-clé ajouté." : "Mot-clé retiré." };
+          await fetchState({ force: true });
+        } catch (error) {
+          state.keywordFeedback = { text: asText(error.message, "Impossible d’enregistrer les mots-clés."), error: true };
+        } finally {
+          state.keywordsBusy = false;
+          renderKeywords();
+          if (restoreFocus && document.activeElement === document.body && els.keywordInput.offsetParent) {
+            els.keywordInput.focus();
+          }
+        }
+      }
+
       function syncTriageControlsInPlace(jobId) {
         if (state.renderedDetailJobId !== jobId) return;
         const triage = getTriageForJob(jobId);
@@ -3739,7 +3968,8 @@
             work_type: job.work_type,
             pay_range: job.pay_range,
             safeUrl: job.safeUrl,
-            posted_date: job.posted_date
+            posted_date: job.posted_date,
+            custom_keyword_matches: job.custom_keyword_matches
           },
           analysis: selectedEntry.analysis,
           mobile: state.mobileDetailOpen,
@@ -3885,6 +4115,14 @@
           facts.appendChild(idLi);
         }
         head.appendChild(facts);
+        if (job.custom_keyword_matches.length) {
+          const matches = document.createElement("p");
+          matches.className = "keyword-matches";
+          const label = document.createElement("strong");
+          label.textContent = "Mots-clés repérés";
+          matches.append(label, " · " + job.custom_keyword_matches.join(", "));
+          head.appendChild(matches);
+        }
 
         const actions = document.createElement("div");
         actions.className = "detail-actions";
@@ -4146,6 +4384,23 @@
           section.appendChild(modelNote);
         }
 
+        if (analysis.exigences_ia.length) {
+          const excerpts = document.createElement("section");
+          excerpts.className = "detail-block";
+          excerpts.setAttribute("aria-labelledby", "detail-excerpts-heading");
+          const heading = document.createElement("h3");
+          heading.id = "detail-excerpts-heading";
+          heading.textContent = "Extraits des exigences";
+          excerpts.appendChild(heading);
+          for (const text of analysis.exigences_ia) {
+            const quote = document.createElement("blockquote");
+            quote.className = "evidence-quote";
+            quote.textContent = text;
+            excerpts.appendChild(quote);
+          }
+          section.appendChild(excerpts);
+        }
+
         const evidenceGrid = document.createElement("div");
         evidenceGrid.className = "evidence-grid";
 
@@ -4201,6 +4456,7 @@
         renderErrorBanner();
         renderSearchTask();
         renderProgress();
+        renderKeywords();
         renderFilterCounts();
         const entries = getFilteredAndSortedJobs();
         if (entries.length > 0) {
@@ -4345,7 +4601,8 @@
           total: Number.isFinite(Number(prog.total)) ? Number(prog.total) : 0,
           excluded: Number.isFinite(Number(prog.excluded)) ? Math.max(0, Math.floor(Number(prog.excluded))) : 0,
           stale: Number.isFinite(Number(prog.stale)) ? Math.max(0, Math.floor(Number(prog.stale))) : 0,
-          model: asText(prog.model, "qwen3:14b"),
+          model: asText(prog.model, ""),
+          provider_ready: typeof prog.provider_ready === "boolean" ? prog.provider_ready : null,
           can_start: typeof prog.can_start === "boolean" ? prog.can_start : null,
           can_stop: typeof prog.can_stop === "boolean" ? prog.can_stop : null,
           status: asText(prog.status, "idle"),
@@ -4377,6 +4634,9 @@
         } : null;
         if (state.searchTask && state.searchTask.status === "running") state.searchTaskError = null;
 
+        if (!state.keywordsBusy && Array.isArray(payload.custom_keywords)) {
+          state.keywords = asStringList(payload.custom_keywords);
+        }
         state.hasLoadedOnce = true;
         state.lastUpdatedAt = new Date();
         state.lastError = null;
@@ -4529,6 +4789,22 @@
       els.dismissActionErrorBtn.addEventListener("click", function () {
         state.actionError = null;
         renderProgress();
+      });
+
+      els.keywordForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        if (!state.keywords || state.keywordsBusy || state.keywords.length >= MAX_KEYWORDS) return;
+        const keyword = els.keywordInput.value.trim().replace(/\s+/g, " ");
+        if (!keyword || keyword.length > MAX_KEYWORD_LENGTH) {
+          state.keywordFeedback = { text: "Saisissez un mot-clé de 1 à 60 caractères.", error: true };
+        } else if (state.keywords.some(value => value.toLowerCase() === keyword.toLowerCase())) {
+          state.keywordFeedback = { text: "Ce mot-clé est déjà enregistré.", error: true };
+        } else {
+          saveKeywords([...state.keywords, keyword], true);
+          return;
+        }
+        renderKeywords();
+        els.keywordInput.focus();
       });
 
       els.searchInput.addEventListener("input", function (event) {

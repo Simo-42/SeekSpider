@@ -10,7 +10,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+import analysis_provider
 from cv_profile import profile_fingerprint, profile_summary
+from personal_keywords import keyword_patterns, match_keywords, read_keywords, save_keywords
 from job_filters import (DEFAULT_MODEL, SCORE_VERSION, contract_duration, employer_tag,
                          experience_evidence, experience_exclusion, is_senior, is_target_role,
                          normalized_dedup_key, recruiter_contacts, role_category, whv_flags,
@@ -261,6 +263,9 @@ def state(jobs_path, report, total, container, profile=None, search_container=""
     fingerprint = profile_fingerprint(profile_text)
     all_jobs = read_jobs(jobs_path, include_senior=True)
     analyses_list, echecs_list, exclusions_list = read_analysis_bundle(report)
+    keywords = read_keywords(report)
+    patterns = keyword_patterns(keywords)
+    descriptions = {}
     analyses = {}
     for row in analyses_list:
         if not isinstance(row, dict):
@@ -295,6 +300,8 @@ def state(jobs_path, report, total, container, profile=None, search_container=""
         if isinstance(updated.get("resume"), str) and STALE_LOCATION_LEAK.search(updated["resume"]):
             updated["resume"] = "Consulte les points forts et les exigences de l'annonce ci-dessous."
         description = row.get("description") if isinstance(row.get("description"), str) else ""
+        if patterns and description:
+            descriptions[job_id] = description
         if updated.get("contract_duration") is None:
             updated["contract_duration"] = contract_duration(description)
         if updated.get("work_mode") is None:
@@ -332,6 +339,11 @@ def state(jobs_path, report, total, container, profile=None, search_container=""
     eligible = [job for job in all_jobs if not is_senior(job) and is_target_role(job)
                 and str(job["job_id"]) not in excluded_ids]
     for job in eligible:
+        if patterns:
+            job["custom_keyword_matches"] = match_keywords(
+                patterns, job.get("job_title"), job.get("business_name"), job.get("area"),
+                job.get("description"), descriptions.get(str(job["job_id"])),
+            )
         job["role_category"] = role_category(job)
         job["employer_tag"] = employer_tag(job)
         job["source"] = "indeed" if job.get("source") == "indeed" or str(job["job_id"]).startswith("in-") else "seek"
@@ -358,11 +370,10 @@ def state(jobs_path, report, total, container, profile=None, search_container=""
 
     visible_ids = {str(job["job_id"]) for job in jobs}
     analyses = {job_id: analysis for job_id, analysis in analyses.items() if job_id in visible_ids}
-    has_missing_ai = any(analysis.get("modele") == AI_UNAVAILABLE_MODEL for analysis in analyses.values())
-    ollama_up = container_running("seekspider-ollama") if has_missing_ai else False
+    provider_ready = analysis_provider.ready(report.parent)
     ai_pending = 0
     for analysis in analyses.values():
-        needs_ai = bool(ollama_up and analysis.get("modele") == AI_UNAVAILABLE_MODEL)
+        needs_ai = bool(provider_ready and analysis.get("modele") == AI_UNAVAILABLE_MODEL)
         analysis["ai_pending"] = needs_ai
         if needs_ai:
             ai_pending += 1
@@ -387,9 +398,10 @@ def state(jobs_path, report, total, container, profile=None, search_container=""
             message = "Analyse en pause ; les résultats enregistrés sont conservés"
     triage = {job_id: entry for job_id, entry in read_triage(report).items() if job_id in visible_ids}
     return {"jobs": jobs, "analyses": analyses, "triage": triage, "profile": profile_summary(profile_text),
+            "custom_keywords": keywords,
             "search": search_state(jobs_path, searching, running),
             "progress": {"completed": completed, "total": len(jobs), "status": status, "message": message,
-                         "model": DEFAULT_MODEL,
+                         "model": "Codex · secours Antigravity", "provider_ready": provider_ready,
                          "excluded": len(all_jobs) - len(jobs),
                          "stale": stale,
                          "pending": pending,
@@ -421,11 +433,10 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
         if not profile:
             raise ValueError("Profil CV manquant.")
         remove_stopped_container(container)
-        network = ["--network", "container:seekspider-ollama"] if container_running("seekspider-ollama") else []
         extra_mount = ["-v", f"{collected}:/private/collected.json:ro"] if collected else []
         subset = ["--collected", "/private/collected.json"] if collected else []
         command = ["docker", "run", "-d", "--rm", "--name", container,
-            *DOCKER_HARDENING, *network, "--entrypoint", "python",
+            *DOCKER_HARDENING, "--entrypoint", "python",
             "-v", f"{project}:/src:ro", "-v", f"{jobs_path}:/data/jobs.jsonl:ro",
             "-v", f"{report.resolve().parent}:/results",
             "-v", f"{profile.resolve()}:/private/profile.txt:ro", *extra_mount, "seekspider-run",
@@ -545,12 +556,17 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
                     length = int(self.headers.get("Content-Length", "0"))
                 except (TypeError, ValueError) as exc:
                     raise ValueError("En-tête Content-Length invalide.") from exc
-                if length > 4096 or length < 0:
+                route = urlparse(self.path).path
+                if length > (8192 if route == "/api/keywords" else 4096) or length < 0:
                     raise ValueError("Requête trop volumineuse.")
                 body = self.rfile.read(length)
-                route = urlparse(self.path).path
                 payload, code = {"ok": True}, 200
-                if route == "/api/triage":
+                if route == "/api/keywords":
+                    data = json.loads(body.decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("Corps JSON invalide.")
+                    payload = {"keywords": save_keywords(report, data.get("keywords"))}
+                elif route == "/api/triage":
                     try:
                         data = json.loads(body.decode("utf-8")) if body else None
                     except (UnicodeDecodeError, ValueError) as exc:
