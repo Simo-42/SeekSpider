@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-from job_filters import normalized_dedup_key
+from job_filters import CLOUD_SECURITY_TITLES, normalized_dedup_key
 
 MAX_RUN_SECONDS = 340
 
@@ -20,6 +20,7 @@ QUERIES = [
     "Cloud Support Engineer",
     "Platform Engineer",
     "Cloud Operations Engineer",
+    *CLOUD_SECURITY_TITLES,
     "Infrastructure Engineer",
     "Systems Engineer",
     "Linux System Administrator",

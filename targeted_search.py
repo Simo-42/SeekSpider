@@ -10,15 +10,18 @@ from scrapy import Request
 from scrapy.crawler import CrawlerProcess
 from SeekSpider.spiders.seek import SeekSpider
 
+from job_filters import CLOUD_SECURITY_TITLES
+
 TITLES = [
     "AWS Cloud Engineer", "Cloud Engineer", "Junior DevOps Engineer", "DevOps Engineer",
     "Site Reliability Engineer", "Cloud Support Engineer", "Cloud Support Associate",
     "Platform Engineer", "Cloud Operations Engineer", "Infrastructure Automation Engineer",
     "CI/CD Engineer", "Observability Engineer", "Junior Cloud Architect",
+    *CLOUD_SECURITY_TITLES,
     "Infrastructure Engineer", "Systems Engineer", "Linux System Administrator",
     "ICT Systems Administrator", "IT Operations Engineer", "IT Operations Analyst",
     "Production Support Engineer", "Application Support Engineer", "Infrastructure Support Engineer",
-    "Cloud Security Engineer", "Infrastructure Security Engineer", "Technical Support Engineer",
+    "Technical Support Engineer",
     "IT Support Engineer", "Level 2 Support Engineer", "Level 3 Support Engineer", "NOC Engineer",
     "NOC Analyst", "MSP Systems Engineer", "ICT Support Officer", "Service Desk Analyst",
     "Desktop Support Engineer", "Data Center Technician", "IT Field Services Engineer",

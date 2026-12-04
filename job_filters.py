@@ -4,6 +4,17 @@ import re
 SCORE_VERSION = "cv-rules-v5"
 DEFAULT_MODEL = "codex"
 
+CLOUD_SECURITY_TITLES = (
+    "Cloud Security Engineer",
+    "DevSecOps Engineer",
+    "AWS Security Engineer",
+    "Platform Security Engineer",
+    "Cloud Security Analyst",
+    "Cloud Security Specialist",
+    "Security Automation Engineer",
+    "Infrastructure Security Engineer",
+)
+
 ROLE_PATTERNS = {
     "IA complémentaire": re.compile(
         r"\b(?:junior\s+)?ai\s+(?:&\s+)?(?:automation|azure|engineer|infrastructure|platform|associate)\b|"
@@ -14,7 +25,10 @@ ROLE_PATTERNS = {
     "Cloud & DevOps": re.compile(
         r"\b(?:aws\s+)?cloud\b|\bdevops\b|\bsite\s+reliability\b|\bsre\b|"
         r"\b(?:cloud|devops|ai|engineering|tech(?:nology)?)\s+platforms?\b|\bplatforms?\s+engineer\b|"
-        r"\bopenshift\b|\bci\s*/?\s*cd\b|\bobservability\b|\brelease\s+engineer\b",
+        r"\bopenshift\b|\bci\s*/?\s*cd\b|\bobservability\b|\brelease\s+engineer\b|"
+        r"\bdev[\s-]*sec[\s-]*ops\b|"
+        r"\b(?:aws|azure|gcp|kubernetes|platform)\s+security\b|"
+        r"\bsecurity\s+automation\b",
         re.I,
     ),
     "Infrastructure": re.compile(

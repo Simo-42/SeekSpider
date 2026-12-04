@@ -254,12 +254,28 @@ def load_targeted_search():
 def test_search_targets_all_titles_and_australia():
     search = load_targeted_search()
     requests = list(search.TargetedSeek().start_requests())
-    assert len(requests) == len(search.TITLES) == 42
+    assert len(requests) == len(set(search.TITLES)) == 48
     assert all(rank.is_target_role({"job_title": title}) for title in search.TITLES)
     queries = [parse_qs(urlparse(request.url).query) for request in requests]
     assert all(query["where"] == ["Australia"] for query in queries)
     assert {query["keywords"][0] for query in queries} == set(search.TITLES)
 
+
+
+def test_cloud_security_queries_are_shared_and_classified():
+    from indeed_search import QUERIES
+
+    expected = {"Cloud Security Engineer", "DevSecOps Engineer", "AWS Security Engineer",
+                "Platform Security Engineer", "Cloud Security Analyst", "Cloud Security Specialist",
+                "Security Automation Engineer", "Infrastructure Security Engineer"}
+    assert expected <= set(load_targeted_search().TITLES)
+    assert expected <= set(QUERIES)
+    for title in expected - {"Infrastructure Security Engineer"} | {"Junior Dev-Sec-Ops Engineer"}:
+        assert job_filters.role_category(title) == "Cloud & DevOps"
+    assert job_filters.role_category("Infrastructure Security Engineer") == "Infrastructure"
+    assert job_filters.role_category("Physical Security Officer") == "Hors cible"
+    assert rank.is_senior({"job_title": "Senior DevSecOps Engineer"})
+    assert rank.experience_exclusion("Applicants must have 5+ years of cloud security experience.")
 
 
 def test_search_merge_keeps_existing_jobs_and_ignores_duplicates(tmp_path):
