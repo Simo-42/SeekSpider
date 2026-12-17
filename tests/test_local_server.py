@@ -159,6 +159,23 @@ def test_legacy_search_previews_do_not_appear_as_new_ads(tmp_path):
     assert state["recent_new_jobs"] == []
 
 
+def test_search_message_keeps_the_seek_refusal_during_indeed_fallback(tmp_path):
+    jobs = tmp_path / "jobs.jsonl"
+    status = jobs.with_suffix(".search.json")
+    refused = "SEEK a refusé la collecte (HTTP 403)."
+    snapshot = {"status": "failed", "completed": 0, "total": 48, "new_jobs": 0}
+    status.write_text(json.dumps({**snapshot, "error": refused}))
+    assert server.search_state(jobs, False, False)["message"] == refused + " Les offres enregistrées restent disponibles."
+
+    snapshot.update(source="indeed", seek_error=refused, status="running", total=24)
+    status.write_text(json.dumps(snapshot))
+    assert server.search_state(jobs, True, False)["message"] == refused + " Recherche Indeed AU en cours."
+
+    snapshot.update(status="finished", completed=24, new_jobs=6)
+    status.write_text(json.dumps(snapshot))
+    assert server.search_state(jobs, False, False)["message"] == refused + " Recherche Indeed AU terminée. Nouvelles annonces collectées : 6."
+
+
 def test_state_exposes_whv_flags_and_ignores_cleaned_legacy_eeo_quote(tmp_path):
     jobs, report = tmp_path / "jobs.jsonl", tmp_path / "report.md"
     jobs.write_text("\n".join(json.dumps({"job_id": str(i), "job_title": "Cloud Engineer"}) for i in range(1, 5)), encoding="utf-8")

@@ -156,7 +156,7 @@ def index_jobs(path):
 
 
 class IndeedProgress:
-    def __init__(self, path=None, total=len(QUERIES)):
+    def __init__(self, path=None, total=len(QUERIES), seek_error=""):
         self.path = path
         self.total = total
         self.started_at = time.time()
@@ -167,6 +167,7 @@ class IndeedProgress:
         self.discovered_jobs = 0
         self.recent_new_jobs = []
         self.failed_queries = []
+        self.seek_error = seek_error
 
     def record_page(self, query, items):
         new_items = []
@@ -202,6 +203,7 @@ class IndeedProgress:
             "discovered_jobs": self.discovered_jobs, "last_query": self.last_query,
             "recent_new_jobs": self.recent_new_jobs,
             "failed_queries": self.failed_queries,
+            "seek_error": self.seek_error,
         }, ensure_ascii=False), encoding="utf-8")
         temporary.replace(self.path)
 
@@ -230,21 +232,22 @@ def publish_feed(staged, output, merge):
     return list(added)
 
 
-def main():
+def main(argv=None, *, seek_error=""):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="Fichier JSONL de sortie")
     parser.add_argument("--merge", action="store_true", help="Conserver les offres existantes et suivre la progression")
     parser.add_argument("--hours-old", type=int, default=168, help="Fraîcheur maximale en heures (défaut 168 = 7j)")
     parser.add_argument("--results-per-query", type=int, default=20)
-    args = parser.parse_args()
-
-    from jobspy import scrape_jobs
+    args = parser.parse_args(argv)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    progress = IndeedProgress(args.output.with_suffix(".search.json") if args.merge else None, total=len(QUERIES))
+    progress = IndeedProgress(args.output.with_suffix(".search.json") if args.merge else None,
+                              total=len(QUERIES), seek_error=seek_error)
     progress.save("running")
     succeeded_queries = 0
     try:
+        from jobspy import scrape_jobs
+
         if args.merge:
             existing, existing_keys = index_jobs(args.output)
             progress.known_ids.update(existing)

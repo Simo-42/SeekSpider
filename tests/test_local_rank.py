@@ -252,8 +252,18 @@ def load_targeted_search():
 
 
 def test_search_targets_all_titles_and_australia():
+    from scrapy.http import TextResponse
+
     search = load_targeted_search()
-    requests = list(search.TargetedSeek().start_requests())
+    spider = search.TargetedSeek()
+    requests = []
+    pending = list(spider.start_requests())
+    while pending:
+        assert len(pending) == 1
+        request = pending[0]
+        requests.append(request)
+        response = TextResponse(request.url, body=b'{"data": []}')
+        pending = list(spider.parse(response, **request.cb_kwargs))
     assert len(requests) == len(set(search.TITLES)) == 48
     assert all(rank.is_target_role({"job_title": title}) for title in search.TITLES)
     queries = [parse_qs(urlparse(request.url).query) for request in requests]
@@ -331,6 +341,36 @@ def test_incomplete_search_preserves_existing_export(tmp_path):
     progress = json.loads(output.with_suffix(".search.json").read_text())
     assert progress["status"] == "failed"
     assert progress["completed"] == 2
+
+
+def test_seek_forbidden_passes_control_to_indeed_without_publishing(tmp_path):
+    import pytest
+    from scrapy.exceptions import CloseSpider
+    from scrapy.http import Response
+    from scrapy.spidermiddlewares.httperror import HttpError
+    from twisted.python.failure import Failure
+
+    search = load_targeted_search()
+    output = tmp_path / "jobs.jsonl"
+    original = '{"job_id":"1"}\n'
+    output.write_text(original, encoding="utf-8")
+    args = ["targeted_search", str(output), "--merge", "--fallback-indeed"]
+
+    def crawl(crawler, progress):
+        spider = search.TargetedSeek(progress=progress)
+        request, = spider.start_requests()
+        failure = Failure(HttpError(Response(request.url, status=403, request=request)))
+        with pytest.raises(CloseSpider) as closed:
+            request.errback(failure)
+        crawler.stats.get_value.return_value = closed.value.reason
+        assert progress.completed == 0
+
+    with patch("sys.argv", args), patch.object(search, "CrawlerProcess") as process, patch("indeed_search.main") as fallback:
+        process.return_value.crawl.side_effect = crawl
+        search.main()
+    fallback.assert_called_once_with([str(output), "--merge"], seek_error="SEEK a refusé la collecte (HTTP 403).")
+    assert output.read_text(encoding="utf-8") == original
+
 
 def test_resume_preserves_existing_and_skips_it(tmp_path):
     jobs = tmp_path / "jobs.jsonl"

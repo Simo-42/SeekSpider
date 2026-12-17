@@ -8,6 +8,8 @@ from urllib.parse import urlencode
 
 from scrapy import Request
 from scrapy.crawler import CrawlerProcess
+from scrapy.exceptions import CloseSpider
+from scrapy.spidermiddlewares.httperror import HttpError
 from SeekSpider.spiders.seek import SeekSpider
 
 from job_filters import CLOUD_SECURITY_TITLES
@@ -39,6 +41,7 @@ class SearchProgress:
         self.known_ids = set()
         self.discovered_jobs = 0
         self.recent_new_jobs = []
+        self.error = ""
 
     def record_page(self, query, items):
         new_items = []
@@ -69,6 +72,7 @@ class SearchProgress:
             "started_at": self.started_at, "updated_at": time.time(),
             "discovered_jobs": self.discovered_jobs, "last_query": self.last_query,
             "recent_new_jobs": self.recent_new_jobs,
+            "error": self.error,
         }, ensure_ascii=False), encoding="utf-8")
         temporary.replace(self.path)
 
@@ -81,24 +85,44 @@ class TargetedSeek(SeekSpider):
         self.progress = progress if progress is not None else SearchProgress()
 
     def start_requests(self):
-        for title in TITLES:
-            params = {"siteKey": "AU-Main", "sourcesystem": "houston", "where": "Australia",
-                      "keywords": title, "page": 1, "locale": "en-AU"}
-            yield Request(self.base_url + "?" + urlencode(params), headers=self.headers,
-                          cb_kwargs={"query": title})
+        yield self.search_request(TITLES[0])
+
+    def search_request(self, title):
+        params = {"siteKey": "AU-Main", "sourcesystem": "houston", "where": "Australia",
+                  "keywords": title, "page": 1, "locale": "en-AU"}
+        return Request(self.base_url + "?" + urlencode(params), headers=self.headers,
+                       cb_kwargs={"query": title}, errback=self.search_failed)
+
+    def search_failed(self, failure):
+        if failure.check(HttpError):
+            status = failure.value.response.status
+            if status == 403:
+                self.progress.error = "SEEK a refusé la collecte (HTTP 403)."
+                raise CloseSpider("seek_forbidden")
+            self.progress.error = f"SEEK a renvoyé une erreur HTTP {status}."
+        else:
+            self.progress.error = "La connexion à SEEK a échoué."
+            self.logger.warning("Erreur de connexion SEEK : %s", failure.getErrorMessage())
+        raise CloseSpider("seek_request_failed")
 
     def parse(self, response, query):
-        jobs = response.json()["data"]
-        if not isinstance(jobs, list):
-            raise ValueError(f"Réponse SEEK invalide : {query}")
-        items = []
-        for job in jobs:
-            item = dict(self.parse_job(job).meta["item"])
-            item["region"] = "Australia"
-            item["query"] = query
-            items.append(item)
+        try:
+            jobs = json.loads(response.body)["data"]
+            if not isinstance(jobs, list):
+                raise ValueError("La liste des offres est absente.")
+            items = []
+            for job in jobs:
+                item = dict(self.parse_job(job).meta["item"])
+                item["region"] = "Australia"
+                item["query"] = query
+                items.append(item)
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            self.progress.error = "SEEK a renvoyé des résultats illisibles."
+            raise CloseSpider("seek_invalid_response") from exc
         new_items = self.progress.record_page(query, items)
         yield from new_items if self.progress.path else items
+        if self.progress.completed < len(TITLES):
+            yield self.search_request(TITLES[self.progress.completed])
 
     def closed(self, reason):
         pass  # No database or AI processing during this export.
@@ -135,7 +159,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="Fichier JSONL de sortie")
     parser.add_argument("--merge", action="store_true", help="Conserver les offres précédentes et suivre la progression locale")
+    parser.add_argument("--fallback-indeed", action="store_true", help="Utiliser Indeed AU si SEEK refuse la collecte")
     args = parser.parse_args()
+    if args.fallback_indeed and not args.merge:
+        parser.error("--fallback-indeed exige --merge")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     progress = SearchProgress(args.output.with_suffix(".search.json") if args.merge else None)
     progress.save("running")
@@ -154,13 +181,22 @@ def main():
             crawler = process.create_crawler(TargetedSeek)
             process.crawl(crawler, progress=progress)
             process.start()
-            if progress.completed != len(TITLES) or crawler.stats.get_value("finish_reason") != "finished":
-                raise ValueError("Collecte SEEK incomplète ; export précédent conservé.")
-            added_job_ids = publish_feed(staged, args.output, args.merge)
-        progress.save("finished", added_job_ids)
+            reason = crawler.stats.get_value("finish_reason")
+            fallback = args.fallback_indeed and reason == "seek_forbidden"
+            if not fallback:
+                if progress.completed != len(TITLES) or reason != "finished":
+                    raise ValueError(progress.error or "Collecte SEEK incomplète ; export précédent conservé.")
+                added_job_ids = publish_feed(staged, args.output, args.merge)
+                progress.save("finished", added_job_ids)
     except Exception:
         progress.save("failed")
         raise
+
+    if fallback:
+        from indeed_search import main as search_indeed
+
+        print(progress.error, flush=True)
+        search_indeed([str(args.output), "--merge"], seek_error=progress.error)
 
 
 if __name__ == "__main__":

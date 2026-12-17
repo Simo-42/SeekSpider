@@ -237,9 +237,14 @@ def search_state(jobs_path, running, analysing):
     elif status == "finished":
         message = f"Recherche {source_label} terminée. Nouvelles annonces collectées : {new_jobs}."
     elif status == "failed":
-        message = f"Recherche {source_label} interrompue ou incomplète. Les offres enregistrées restent disponibles."
+        error = saved.get("error")
+        message = error if isinstance(error, str) and error else f"Recherche {source_label} interrompue ou incomplète."
+        message += " Les offres enregistrées restent disponibles."
     else:
         status, message = "idle", ""
+    seek_error = saved.get("seek_error")
+    if source_label == "Indeed AU" and message and isinstance(seek_error, str) and seek_error:
+        message = f"{seek_error} {message}"
     elapsed_seconds = remaining_seconds = None
     started, updated = saved.get("started_at"), saved.get("updated_at")
     if all(isinstance(value, (int, float)) and math.isfinite(value) for value in (started, updated)) and updated >= started:
@@ -453,7 +458,7 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
         message = ""
         acquired = False
         try:
-            result = subprocess.run(["docker", "wait", worker_id], capture_output=True, text=True, timeout=420)
+            result = subprocess.run(["docker", "wait", worker_id], capture_output=True, text=True, timeout=780)
             _invalidate_container_cache(search_container)
             if result.returncode or result.stdout.strip() != "0":
                 return
@@ -600,12 +605,13 @@ def create_server(jobs: Path, report: Path, total: int = 20, profile: Path | Non
                             if container_running(container) or container_running(search_container):
                                 raise ValueError("Une recherche ou une analyse est déjà en cours.")
                             jobs_path.parent.mkdir(parents=True, exist_ok=True)
+                            fallback_args = ["--fallback-indeed"] if route == "/api/search/start" else []
                             remove_stopped_container(search_container)
                             script = "/src/indeed_search.py" if route == "/api/search/indeed/start" else "/src/targeted_search.py"
                             command = ["docker", "run", "-d", "--rm", "--name", search_container,
                                 *DOCKER_HARDENING, "--entrypoint", "python",
                                 "-v", f"{project}:/src:ro", "-v", f"{jobs_path.parent}:/jobs",
-                                "seekspider-run", script, f"/jobs/{jobs_path.name}", "--merge"]
+                                "seekspider-run", script, f"/jobs/{jobs_path.name}", "--merge", *fallback_args]
                             result = subprocess.run(command, capture_output=True, text=True, timeout=30)
                             if result.returncode:
                                 raise ValueError("Impossible de lancer la recherche. Vérifie Docker et l’image seekspider-run.")
